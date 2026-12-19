@@ -219,8 +219,8 @@ custom_packages() {
     echo -e "${INFO} Downloading L860-GL modem (ATC) packages..."
     atc_repo_raw="https://raw.githubusercontent.com/iqbalramdhan/ATCommands/master/atc"
     atc_files=(
-        "fib-l8x0_gl/atc-fib-l8x0_gl-2025.09.06-r3.apk"
-        "luci-proto-atc-2025.01.10-r2.apk"
+        "fib-l8x0_gl/atc-fib-l8x0_gl_2025-09-06-r0.3_all.ipk"
+        "luci-proto-atc_2025.01.10-r2_all.ipk"
     )
     for atc_file in "${atc_files[@]}"; do
         curl -fsSOJL "${atc_repo_raw}/${atc_file}"
