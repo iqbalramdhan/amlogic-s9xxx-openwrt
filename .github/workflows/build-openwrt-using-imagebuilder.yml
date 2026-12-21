@@ -19,6 +19,7 @@ on:
         type: choice
         options:
           - openwrt:25.12.6
+          - openwrt:25.12.7
           - openwrt:24.10.8
           - openwrt:snapshots
           - immortalwrt:25.12.2
