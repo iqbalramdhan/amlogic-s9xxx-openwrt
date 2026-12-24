@@ -29,6 +29,7 @@
 #
 # error_msg               : Output error message and abort
 # github_api              : Query the GitHub API (uses GITHUB_TOKEN when available)
+# download_asset          : Download a file using its URL basename
 # download_imagebuilder   : Download and extract the OpenWrt Image Builder
 # adjust_settings         : Adjust Image Builder .config settings
 # custom_packages         : Download and add custom packages
@@ -39,8 +40,7 @@
 # custom_settings         : Apply post-build customizations
 #
 #================================ Set make environment variables ================================
-#
-# Set default parameters
+
 make_path="${PWD}"
 openwrt_dir="imagebuilder"
 imagebuilder_path="${make_path}/${openwrt_dir}"
@@ -54,24 +54,21 @@ unpack_path="${tmp_path}/unpacked_rootfs"
 # Update these when a newer release is needed.
 amlogic_fallback_url="https://github.com/ophub/luci-app-amlogic/releases/download/26.10.1501-js/luci-app-amlogic-26.10.1501-r2.apk"
 nikki_fallback_url="https://github.com/nikkinikki-org/OpenWrt-nikki/releases/download/v1.26.2/nikki_aarch64_generic-SNAPSHOT.tar.gz"
-threeginfo_fallback_url="https://github.com/4IceG/luci-app-3ginfo-lite/releases/download/1.0.77-r20260215/luci-app-3ginfo-lite-1.0.77-r20260215.apk"
 
-# Set default parameters
+# Log prefixes
 STEPS="[\033[95m STEPS \033[0m]"
 INFO="[\033[94m INFO \033[0m]"
 SUCCESS="[\033[92m SUCCESS \033[0m]"
 WARNING="[\033[93m WARNING \033[0m]"
 ERROR="[\033[91m ERROR \033[0m]"
-#
+
 #================================================================================================
 
-# Output error message and abort script execution
 error_msg() {
     echo -e "${ERROR} ${1}"
     exit 1
 }
 
-# Query the GitHub API. Use GITHUB_TOKEN when it is set to avoid anonymous rate limits.
 github_api() {
     local api_url="${1}"
     if [[ -n "${GITHUB_TOKEN}" ]]; then
@@ -81,72 +78,84 @@ github_api() {
     fi
 }
 
-# Downloading OpenWrt ImageBuilder
+download_asset() {
+    local url="${1}"
+    local filename
+    filename="$(basename "${url}")"
+
+    if curl -fsSL -o "${filename}" "${url}"; then
+        echo -e "${INFO} The [ ${filename} ] is downloaded successfully."
+        return 0
+    else
+        echo -e "${WARNING} Failed to download [ ${url} ]."
+        return 1
+    fi
+}
+
 download_imagebuilder() {
-    cd ${make_path}
+    local download_host download_file archive_name
+
+    cd "${make_path}" || error_msg "Failed to enter [ ${make_path} ]."
     echo -e "${STEPS} Downloading OpenWrt ImageBuilder..."
 
-    # Downloading imagebuilder files
-    if [[ "${op_sourse}" == "immortalwrt" ]]; then
-        download_url="downloads.immortalwrt.org"
+    if [[ "${op_source}" == "immortalwrt" ]]; then
+        download_host="downloads.immortalwrt.org"
     else
-        download_url="downloads.openwrt.org"
+        download_host="downloads.openwrt.org"
     fi
-    # Use snapshots URL for snapshot builds, releases URL for stable releases
+
     if [[ "${op_branch}" == "snapshots" ]]; then
-        download_file="https://${download_url}/snapshots/targets/armsr/armv8/${op_sourse}-imagebuilder-armsr-armv8.Linux-x86_64.tar.zst"
+        download_file="https://${download_host}/snapshots/targets/armsr/armv8/${op_source}-imagebuilder-armsr-armv8.Linux-x86_64.tar.zst"
     else
-        download_file="https://${download_url}/releases/${op_branch}/targets/armsr/armv8/${op_sourse}-imagebuilder-${op_branch}-armsr-armv8.Linux-x86_64.tar.zst"
+        download_file="https://${download_host}/releases/${op_branch}/targets/armsr/armv8/${op_source}-imagebuilder-${op_branch}-armsr-armv8.Linux-x86_64.tar.zst"
     fi
-    curl -fsSOL ${download_file}
-    [[ "${?}" -eq "0" ]] || error_msg "Failed to download: [ ${download_file} ]"
 
-    # Unzip and change the directory name
-    tar -I zstd -xvf *-imagebuilder-*.tar.zst -C . && sync && rm -f *-imagebuilder-*.tar.zst
-    mv -f *-imagebuilder-* ${openwrt_dir}
+    archive_name="$(basename "${download_file}")"
+    curl -fsSL -o "${archive_name}" "${download_file}" \
+        || error_msg "Failed to download: [ ${download_file} ]"
 
-    # Create the tmp directory early so that make does not warn about a missing TMPDIR
+    # Extract cleanly and remove any leftover imagebuilder directory
+    rm -rf "${imagebuilder_path}"
+    tar -I zstd -xf "${archive_name}" -C . && sync && rm -f "${archive_name}"
+    mv -f -- *-imagebuilder-* "${openwrt_dir}"
+
+    # Create tmp early so make does not warn about a missing TMPDIR
     mkdir -p "${tmp_path}"
 
     sync && sleep 3
-    echo -e "${INFO} [ ${make_path} ] directory contents: \n$(ls -lh . 2>/dev/null)"
+    echo -e "${INFO} [ ${make_path} ] directory contents:\n$(ls -lh . 2>/dev/null)"
 }
 
-# Adjust related files in the ImageBuilder directory
 adjust_settings() {
-    cd ${imagebuilder_path}
+    cd "${imagebuilder_path}" || error_msg "Failed to enter [ ${imagebuilder_path} ]."
     echo -e "${STEPS} Adjusting ImageBuilder .config settings..."
 
-    # For .config file
     if [[ -s ".config" ]]; then
-        # Root filesystem archives
+        # Disable unused rootfs archives and image formats
         sed -i "s|CONFIG_TARGET_ROOTFS_CPIOGZ=.*|# CONFIG_TARGET_ROOTFS_CPIOGZ is not set|g" .config
-        # Root filesystem images
         sed -i "s|CONFIG_TARGET_ROOTFS_EXT4FS=.*|# CONFIG_TARGET_ROOTFS_EXT4FS is not set|g" .config
         sed -i "s|CONFIG_TARGET_ROOTFS_SQUASHFS=.*|# CONFIG_TARGET_ROOTFS_SQUASHFS is not set|g" .config
         sed -i "s|CONFIG_TARGET_IMAGES_GZIP=.*|# CONFIG_TARGET_IMAGES_GZIP is not set|g" .config
     else
-        echo -e "${INFO} [ ${imagebuilder_path} ] directory contents: \n$(ls -lh . 2>/dev/null)"
-        error_msg "No .config file found in [ ${download_file} ]."
+        echo -e "${INFO} [ ${imagebuilder_path} ] directory contents:\n$(ls -lh . 2>/dev/null)"
+        error_msg "No .config file found in [ ${imagebuilder_path} ]."
     fi
 
-    # For other files
-    # ......
-
     sync && sleep 3
-    echo -e "${INFO} [ ${imagebuilder_path} ] directory contents: \n$(ls -lh . 2>/dev/null)"
+    echo -e "${INFO} [ ${imagebuilder_path} ] directory contents:\n$(ls -lh . 2>/dev/null)"
 }
 
-# Add custom packages
-# If there is a custom package or ipk you would prefer to use create a [ packages ] directory,
-# If one does not exist and place your custom ipk within this directory.
 custom_packages() {
-    cd ${imagebuilder_path}
+    local pkg_format
+    local amlogic_api amlogic_json amlogic_latest_tag amlogic_url
+    local nikki_api nikki_branch nikki_url nikki_archive
+    local file new_file
+
+    cd "${imagebuilder_path}" || error_msg "Failed to enter [ ${imagebuilder_path} ]."
     echo -e "${STEPS} Adding custom packages..."
 
-    # Create a [ packages ] directory
-    [[ -d "packages" ]] || mkdir packages
-    cd packages
+    mkdir -p packages
+    cd packages || error_msg "Failed to enter [ ${imagebuilder_path}/packages ]."
 
     # Detect the package format of the Image Builder: APK (new) or OPKG (ipk)
     if grep -q "CONFIG_USE_APK=y" ../.config; then
@@ -155,7 +164,7 @@ custom_packages() {
         pkg_format="ipk"
     fi
 
-    # Download luci-app-amlogic: latest "-js" release, matching the package format
+    # 1. luci-app-amlogic: latest "-js" release matching package format
     amlogic_api="https://api.github.com/repos/ophub/luci-app-amlogic/releases"
     amlogic_json="$(github_api "${amlogic_api}")"
     amlogic_latest_tag="$(echo "${amlogic_json}" | grep -oP '(?<="tag_name": ")[^"]+' | grep -- "-js$" | sort -Vr | head -n1)"
@@ -163,24 +172,19 @@ custom_packages() {
     if [[ -n "${amlogic_latest_tag}" ]]; then
         amlogic_url="$(echo "${amlogic_json}" | grep -oE "https://[^\"]*/${amlogic_latest_tag}/[^\"]*\.${pkg_format}" | head -n1)"
     fi
-    # Use the fallback URL if the API did not return a usable link (APK builds only)
     if [[ -z "${amlogic_url}" && "${pkg_format}" == "apk" ]]; then
         echo -e "${WARNING} GitHub API did not return a luci-app-amlogic link, using the fallback URL."
         amlogic_url="${amlogic_fallback_url}"
     fi
     if [[ -n "${amlogic_url}" ]]; then
-        curl -fsSOJL "${amlogic_url}" \
-            && echo -e "${INFO} The [ $(basename "${amlogic_url}") ] is downloaded successfully." \
-            || echo -e "${WARNING} Failed to download [ ${amlogic_url} ]."
+        download_asset "${amlogic_url}" || true
     else
         echo -e "${WARNING} No luci-app-amlogic [ .${pkg_format} ] link found for this build."
     fi
 
-    # Download Nikki (Mihomo Proxy) for OpenWrt
+    # 2. Nikki (Mihomo Proxy) for OpenWrt
     echo -e "${INFO} Downloading Nikki..."
     nikki_api="https://api.github.com/repos/nikkinikki-org/OpenWrt-nikki/releases/latest"
-
-    # Map op_branch to the branch identifier used in the Nikki asset name
     case "${op_branch}" in
         24.10*)    nikki_branch="openwrt-24.10" ;;
         25.12*)    nikki_branch="openwrt-25.12" ;;
@@ -189,23 +193,17 @@ custom_packages() {
     esac
 
     if [[ -n "${nikki_branch}" ]]; then
-        # Find the download link for this branch in the latest release
         nikki_url="$(github_api "${nikki_api}" | grep -oE "https://[^\"]*/nikki_aarch64_generic-${nikki_branch}\.tar\.gz" | head -n1)"
-        # The latest release may not contain the SNAPSHOT asset, so use the fallback URL
         if [[ -z "${nikki_url}" && "${nikki_branch}" == "SNAPSHOT" ]]; then
             echo -e "${WARNING} GitHub API did not return a Nikki link, using the fallback URL."
             nikki_url="${nikki_fallback_url}"
         fi
 
         if [[ -n "${nikki_url}" ]]; then
-            curl -fsSOJL "${nikki_url}"
-            nikki_archive="nikki_aarch64_generic-${nikki_branch}.tar.gz"
-            if [[ -f "${nikki_archive}" ]]; then
-                echo -e "${INFO} Extracting the Nikki package archive..."
-                tar -xzf "${nikki_archive}"
-                rm -f "${nikki_archive}"
-            else
-                echo -e "${WARNING} Failed to download [ ${nikki_url} ]."
+            if download_asset "${nikki_url}"; then
+                nikki_archive="$(basename "${nikki_url}")"
+                echo -e "${INFO} Extracting [ ${nikki_archive} ]..."
+                tar -xzf "${nikki_archive}" && rm -f "${nikki_archive}"
             fi
         else
             echo -e "${WARNING} No Nikki download link found for branch [ ${nikki_branch} ]."
@@ -214,245 +212,182 @@ custom_packages() {
         echo -e "${WARNING} Branch [ ${op_branch} ] has no Nikki asset mapping, skipped."
     fi
 
-    # Download the L860-GL modem package (AT command driver + luci-proto-atc)
-    # Source: https://github.com/iqbalramdhan/ATCommands (fork of mrhaav/openwrt)
-    echo -e "${INFO} Downloading L860-GL modem (ATC) packages..."
-    atc_repo_raw="https://raw.githubusercontent.com/iqbalramdhan/ATCommands/master/atc"
-    if [[ "${pkg_format}" == "apk" ]]; then
-        atc_files=(
-            "fib-l8x0_gl/atc-fib-l8x0_gl-2025.09.06-r3.apk"
-            "luci-proto-atc-2025.01.10-r2.apk"
-        )
-    else
-        atc_files=(
-            "fib-l8x0_gl/atc-fib-l8x0_gl_2025-09-06-r0.3_all.ipk"
-            "luci-proto-atc_2025.01.10-r2_all.ipk"
-        )
-    fi
-    for atc_file in "${atc_files[@]}"; do
-        curl -fsSOJL "${atc_repo_raw}/${atc_file}"
-        if [[ "${?}" -eq "0" ]]; then
-            echo -e "${INFO} The [ $(basename "${atc_file}") ] is downloaded successfully."
-        else
-            echo -e "${WARNING} Failed to download [ ${atc_file} ], skipped."
-        fi
-    done
-
-    # Download luci-app-3ginfo-lite: latest release, matching the package format
-    # Source: https://github.com/4IceG/luci-app-3ginfo-lite
-    echo -e "${INFO} Downloading luci-app-3ginfo-lite..."
-    threeginfo_api="https://api.github.com/repos/4IceG/luci-app-3ginfo-lite/releases/latest"
-    threeginfo_json="$(github_api "${threeginfo_api}")"
-    # apk assets look like luci-app-3ginfo-lite-<version>.apk (hyphen before the version)
-    # ipk assets look like luci-app-3ginfo-lite_<version>_all.ipk (underscore before the version)
-    # Both patterns are anchored so the luci-i18n-3ginfo-lite-* translation packages are skipped.
-    if [[ "${pkg_format}" == "apk" ]]; then
-        threeginfo_url="$(echo "${threeginfo_json}" | grep -oE "https://[^\"]*/luci-app-3ginfo-lite-[0-9][^\"]*\.apk" | head -n1)"
-    else
-        threeginfo_url="$(echo "${threeginfo_json}" | grep -oE "https://[^\"]*/luci-app-3ginfo-lite_[^\"]*\.ipk" | head -n1)"
-    fi
-    # Use the fallback URL if the API did not return a usable link (APK builds only)
-    if [[ -z "${threeginfo_url}" && "${pkg_format}" == "apk" ]]; then
-        echo -e "${WARNING} GitHub API did not return a luci-app-3ginfo-lite link, using the fallback URL."
-        threeginfo_url="${threeginfo_fallback_url}"
-    fi
-    if [[ -n "${threeginfo_url}" ]]; then
-        curl -fsSOJL "${threeginfo_url}" \
-            && echo -e "${INFO} The [ $(basename "${threeginfo_url}") ] is downloaded successfully." \
-            || echo -e "${WARNING} Failed to download [ ${threeginfo_url} ]."
-    else
-        echo -e "${WARNING} No luci-app-3ginfo-lite [ .${pkg_format} ] link found for this build."
-    fi
-
-    # Remove the packages that do not match the Image Builder format
+    # Clean up mismatched package formats and normalize APK commit-hash filenames
     if [[ "${pkg_format}" == "apk" ]]; then
         echo -e "${INFO} APK-based ImageBuilder detected. Removing .ipk files..."
-        rm -f *.ipk
+        rm -f -- *.ipk
 
-        # Image Builder requires the commit hash in the filename to be preceded by a tilde (~)
-        # instead of a dot (.). Replace the dot before the 7-character commit hash.
+        # Image Builder expects "~" instead of "." before a 7-character commit hash
         for file in *.apk; do
             [[ -f "${file}" ]] || continue
-            new_file=$(echo "${file}" | sed -E 's/\.([a-f0-9]{7}\.apk)/~\1/')
+            new_file="$(echo "${file}" | sed -E 's/\.([a-f0-9]{7}\.apk)/~\1/')"
             if [[ "${file}" != "${new_file}" ]]; then
-                mv -f "${file}" "${new_file}" || true
+                mv -f -- "${file}" "${new_file}" || true
                 echo -e "${INFO} Renamed: ${file} -> ${new_file}"
             fi
         done
     else
         echo -e "${INFO} OPKG-based ImageBuilder detected. Removing .apk files..."
-        rm -f *.apk
+        rm -f -- *.apk
     fi
 
     sync && sleep 3
-    echo -e "${INFO} [ packages ] directory contents: \n$(ls -lh . 2>/dev/null)"
+    echo -e "${INFO} [ packages ] directory contents:\n$(ls -lh . 2>/dev/null)"
 }
 
-# Add custom packages, lib, theme, app and i18n, etc.
 custom_config() {
-    cd ${imagebuilder_path}
+    cd "${imagebuilder_path}" || error_msg "Failed to enter [ ${imagebuilder_path} ]."
     echo -e "${STEPS} Loading custom package configuration..."
 
     config_list=""
     if [[ -s "${custom_config_file}" ]]; then
-        config_list="$(sed -n 's/^CONFIG_PACKAGE_\(.*\)=y$/\1/p' "${custom_config_file}" | tr '\n' ' ')"
-        echo -e "${INFO} Custom package list: \n$(echo "${config_list}" | tr ' ' '\n')"
+        config_list="$(sed -n 's/^CONFIG_PACKAGE_\(.*\)=y$/\1/p' "${custom_config_file}" | paste -sd' ' -)"
+        echo -e "${INFO} Custom package list:\n$(sed -n 's/^CONFIG_PACKAGE_\(.*\)=y$/\1/p' "${custom_config_file}")"
     else
         echo -e "${INFO} No custom configuration file found, skipped."
     fi
 }
 
-# Add custom files
-# The FILES variable allows custom configuration files to be included in images built with Image Builder.
-# The [ files ] directory should be placed in the Image Builder root directory where you issue the make command.
 custom_files() {
-    cd ${imagebuilder_path}
+    cd "${imagebuilder_path}" || error_msg "Failed to enter [ ${imagebuilder_path} ]."
     echo -e "${STEPS} Adding custom files..."
 
-    if [[ -d "${custom_files_path}" ]]; then
-        # Copy custom files
-        [[ -d "files" ]] || mkdir -p files
-        cp -rf ${custom_files_path}/* files
+    if [[ -d "${custom_files_path}" ]] && compgen -G "${custom_files_path}/*" >/dev/null; then
+        mkdir -p files
+        cp -rf "${custom_files_path}"/* files/
 
         sync && sleep 3
-        echo -e "${INFO} [ files ] directory contents: \n$(ls -lh files/ 2>/dev/null)"
+        echo -e "${INFO} [ files ] directory contents:\n$(ls -lh files/ 2>/dev/null)"
     else
         echo -e "${INFO} No custom files added, skipped."
     fi
 }
 
-# Check that a custom package file exists in the [ packages ] directory.
-# Versions start with a digit, so "nikki-<digit>" does not match "luci-app-nikki-<digit>".
 check_custom_package() {
     local pkg_name="${1}"
-    # compgen -G returns success only if the glob matches at least one file
     compgen -G "packages/${pkg_name}-[0-9]*.apk" >/dev/null 2>&1 && return 0
     compgen -G "packages/${pkg_name}-[0-9]*.ipk" >/dev/null 2>&1 && return 0
     compgen -G "packages/${pkg_name}_[0-9]*.ipk" >/dev/null 2>&1 && return 0
     error_msg "Custom package [ ${pkg_name} ] was not found in the [ packages ] directory."
 }
 
-# Rebuild OpenWrt firmware
 rebuild_firmware() {
-    cd ${imagebuilder_path}
+    local default_packages my_packages make_args
+
+    cd "${imagebuilder_path}" || error_msg "Failed to enter [ ${imagebuilder_path} ]."
     echo -e "${STEPS} Building OpenWrt firmware with Image Builder..."
 
-    # Make sure the required custom packages were downloaded before building
+    # Ensure required custom packages exist before building
     check_custom_package "luci-app-amlogic"
     if [[ " ${config_list} " == *" nikki "* ]]; then
         check_custom_package "nikki"
         check_custom_package "luci-app-nikki"
     fi
-    if [[ " ${config_list} " == *" luci-app-3ginfo-lite "* ]]; then
-        check_custom_package "luci-app-3ginfo-lite"
-    fi
 
-    # Selecting default packages, lib, theme, app and i18n, etc.
-    # NOTE: "-dnsmasq" excludes the default dnsmasq package so it can be replaced by dnsmasq-full below.
-    my_packages="\
-        -dnsmasq cgi-io libiwinfo libiwinfo-data libiwinfo-lua liblua liblucihttp liblucihttp-lua \
-        libubus-lua lua luci luci-app-firewall luci-base luci-lib-base \
-        luci-lib-ip luci-lib-jsonc luci-lib-nixio luci-mod-admin-full luci-mod-network \
-        luci-mod-status luci-mod-system luci-ssl \
-        px5g-mbedtls rpcd rpcd-mod-file rpcd-mod-iwinfo rpcd-mod-luci \
-        rpcd-mod-rrdns uhttpd uhttpd-mod-ubus luci-compat \
-        -usb-modeswitch kmod-usb-net-rtl8152 r8152-firmware \
-        luci-app-amlogic btrfs-progs coreutils-stat \
-        perlbase-essential perlbase-utf8 perlbase-file perlbase-time perlbase-xsloader \
-        openssh-sftp-server usbutils kmod-usb2 nano-full \
-        bash dnsmasq-full curl ca-bundle ip-full unzip zoneinfo-asia \
-        kmod-tun kmod-inet-diag kmod-nft-tproxy \
-        kmod-mii kmod-usb-net kmod-usb-wdm kmod-usb-net-cdc-ether \
-        kmod-usb-net-cdc-mbim kmod-usb-net-qmi-wwan \
-        kmod-usb-serial kmod-usb-serial-wwan kmod-usb-serial-option \
-        qmi-utils mbim-utils modemmanager modemmanager-rpcd luci-proto-modemmanager \
-        \
-        ${config_list} \
-        "
+    # NOTE: "-dnsmasq" replaces default dnsmasq with dnsmasq-full;
+    #       "-usb-modeswitch" prevents usbmode from detaching cdc_mbim on DW5821e.
+    default_packages=(
+        # DNS replacement
+        -dnsmasq dnsmasq-full
 
-    # Rebuild firmware, and stop immediately if make fails
-    make image PROFILE="" PACKAGES="${my_packages}" FILES="files" \
+        # Core LuCI & system libraries
+        cgi-io libiwinfo libiwinfo-data libiwinfo-lua liblua liblucihttp liblucihttp-lua
+        libubus-lua lua luci luci-app-firewall luci-base luci-compat luci-lib-base
+        luci-lib-ip luci-lib-jsonc luci-lib-nixio luci-mod-admin-full luci-mod-network
+        luci-mod-status luci-mod-system luci-ssl px5g-mbedtls
+        rpcd rpcd-mod-file rpcd-mod-iwinfo rpcd-mod-luci rpcd-mod-rrdns
+        uhttpd uhttpd-mod-ubus
+
+        # Hardware, STB HG680P & RTL8153 USB-to-LAN
+        -usb-modeswitch kmod-usb2 kmod-usb-net-rtl8152 r8152-firmware
+        luci-app-amlogic btrfs-progs coreutils-stat
+        perlbase-essential perlbase-utf8 perlbase-file perlbase-time perlbase-xsloader
+
+        # Utilities & proxy kernel dependencies
+        openssh-sftp-server usbutils nano-full bash curl ca-bundle ip-full unzip zoneinfo-asia
+        kmod-tun kmod-inet-diag kmod-nft-tproxy
+
+        # ModemManager & Dell DW5821e (MBIM / QMI / AT)
+        kmod-mii kmod-usb-net kmod-usb-wdm kmod-usb-net-cdc-ether
+        kmod-usb-net-cdc-mbim kmod-usb-net-qmi-wwan
+        kmod-usb-serial kmod-usb-serial-wwan kmod-usb-serial-option
+        qmi-utils mbim-utils modemmanager modemmanager-rpcd luci-proto-modemmanager
+    )
+
+    my_packages="${default_packages[*]}"
+    [[ -n "${config_list}" ]] && my_packages+=" ${config_list}"
+
+    make_args=(PROFILE="" PACKAGES="${my_packages}")
+    [[ -d "files" ]] && make_args+=(FILES="files")
+
+    make image "${make_args[@]}" \
         || error_msg "Image Builder failed. Check the log above for the cause."
 
     sync && sleep 3
-    echo -e "${INFO} [ ${openwrt_dir}/bin/targets/*/*/ ] directory contents: \n$(ls -lh bin/targets/*/*/ 2>/dev/null)"
+    echo -e "${INFO} [ ${openwrt_dir}/bin/targets/*/*/ ] directory contents:\n$(ls -lh bin/targets/*/*/ 2>/dev/null)"
     echo -e "${INFO} Firmware build completed successfully."
 }
 
-# Custom settings after rebuild
 custom_settings() {
-    cd ${imagebuilder_path}
+    local original_archive original_filename release_file
+
+    cd "${imagebuilder_path}" || error_msg "Failed to enter [ ${imagebuilder_path} ]."
     echo -e "${STEPS} Applying post-build customizations..."
 
-    # Clean up temporary and output directories
     mkdir -p "${tmp_path}" "${output_path}"
     rm -rf "${tmp_path:?}"/* "${output_path:?}"/*
 
-    # Find the original *rootfs.tar.gz file
-    original_archive="$(ls -1 bin/targets/*/*/*rootfs.tar.gz 2>/dev/null | head -n 1)"
+    original_archive="$(find bin/targets -maxdepth 3 -type f -name '*rootfs.tar.gz' | head -n 1)"
+    [[ -f "${original_archive}" ]] || error_msg "No rootfs.tar.gz archive found in build output."
 
-    # Check if the original archive exists
-    if [[ ! -f "${original_archive}" ]]; then
-        error_msg "No rootfs.tar.gz archive found in build output."
+    echo -e "${INFO} Found rootfs archive: ${original_archive}"
+    original_filename="$(basename "${original_archive}")"
+
+    echo -e "${INFO} Unpacking ${original_filename}..."
+    mkdir -p "${unpack_path}"
+    tar -xzpf "${original_archive}" -C "${unpack_path}"
+
+    release_file="${unpack_path}/etc/openwrt_release"
+    if [[ -f "${release_file}" ]]; then
+        echo -e "${INFO} Updating etc/openwrt_release..."
+        {
+            echo "DISTRIB_SOURCEREPO='github.com/${op_source}/${op_source}'"
+            echo "DISTRIB_SOURCECODE='${op_source}'"
+            echo "DISTRIB_SOURCEBRANCH='${op_branch}'"
+        } >>"${release_file}"
     else
-        echo -e "${INFO} Found rootfs archive: ${original_archive}"
-
-        # Get the filename and path
-        original_filename="$(basename "${original_archive}")"
-        original_path="$(dirname "${original_archive}")"
-
-        # Unpack the original archive
-        echo -e "${INFO} Unpacking ${original_filename}..."
-        mkdir -p "${unpack_path}"
-        tar -xzpf "${original_archive}" -C "${unpack_path}"
-
-        # Modify etc/openwrt_release
-        release_file="${unpack_path}/etc/openwrt_release"
-        if [[ -f "${release_file}" ]]; then
-            echo -e "${INFO} Updating etc/openwrt_release..."
-            {
-                echo "DISTRIB_SOURCEREPO='github.com/${op_sourse}/${op_sourse}'"
-                echo "DISTRIB_SOURCECODE='${op_sourse}'"
-                echo "DISTRIB_SOURCEBRANCH='${op_branch}'"
-            } >>"${release_file}"
-        else
-            error_msg "${release_file} not found."
-        fi
-
-        # Repack the modified root filesystem.
-        # This script runs unprivileged, so the unpacked tree is owned by the
-        # build user. Force uid/gid 0 on repack, otherwise every file ships
-        # with a non-root owner and rpcd's rc_check_script() drops all
-        # /etc/init.d entries from `ubus call rc list` (empty Startup page).
-        echo -e "${INFO} Repacking into ${original_filename}..."
-        (cd "${unpack_path}" && tar --numeric-owner --owner=0 --group=0 -czpf "${tmp_path}/${original_filename}" ./)
-
-        # Move the repacked archive to the output directory
-        echo -e "${INFO} Moving modified rootfs to output directory..."
-        mv -f "${tmp_path}/${original_filename}" "${output_path}/"
-        # Copy the config file to the output directory
-        cp -f .config "${output_path}/config" || true
+        error_msg "${release_file} not found."
     fi
 
+    # Force uid/gid 0 on repack so rpcd's rc_check_script() does not drop /etc/init.d entries
+    echo -e "${INFO} Repacking into ${original_filename}..."
+    (cd "${unpack_path}" && tar --numeric-owner --owner=0 --group=0 -czpf "${tmp_path}/${original_filename}" ./)
+
+    echo -e "${INFO} Moving modified rootfs to output directory..."
+    mv -f "${tmp_path}/${original_filename}" "${output_path}/"
+    cp -f .config "${output_path}/config" || true
+
     sync && sleep 3
-    cd ${make_path}
+    cd "${make_path}" || error_msg "Failed to enter [ ${make_path} ]."
     rm -rf "${imagebuilder_path}"
-    echo -e "${INFO} [ ${output_path} ] directory contents: \n$(ls -lh ${output_path}/ 2>/dev/null)"
+    echo -e "${INFO} [ ${output_path} ] directory contents:\n$(ls -lh "${output_path}/" 2>/dev/null)"
     echo -e "${INFO} Post-build customizations applied successfully."
 }
 
-# Show welcome message
+#========================================== Main ================================================
+
 echo -e "${STEPS} Welcome to the OpenWrt Image Builder."
 [[ -x "${0}" ]] || error_msg "Please grant execution permission: [ chmod +x ${0} ]"
 [[ -z "${1}" ]] && error_msg "Please specify the OpenWrt source and branch, e.g. [ ${0} openwrt:24.10.4 ]"
-[[ "${1}" =~ ^[a-z]{3,}:([0-9]+\.[0-9]+\.[0-9]+|[0-9]+\.[0-9]+|[0-9]+|snapshots) ]] || error_msg "Invalid parameter format. Expected <source:branch>, e.g. openwrt:24.10.4 or openwrt:snapshots"
-op_sourse="${1%:*}"
+[[ "${1}" =~ ^[a-z]{3,}:([0-9]+\.[0-9]+\.[0-9]+|[0-9]+\.[0-9]+|[0-9]+|snapshots)$ ]] \
+    || error_msg "Invalid parameter format. Expected <source:branch>, e.g. openwrt:24.10.4 or openwrt:snapshots"
+
+op_source="${1%:*}"
 op_branch="${1#*:}"
 echo -e "${INFO} Working directory: [ ${PWD} ]"
-echo -e "${INFO} Source: [ ${op_sourse} ], Branch: [ ${op_branch} ]"
-echo -e "${INFO} Server disk usage before build: \n$(df -hT ${make_path}) \n"
-#
-# Perform related operations
+echo -e "${INFO} Source: [ ${op_source} ], Branch: [ ${op_branch} ]"
+echo -e "${INFO} Server disk usage before build:\n$(df -hT "${make_path}")\n"
+
 download_imagebuilder
 adjust_settings
 custom_packages
@@ -460,7 +395,6 @@ custom_config
 custom_files
 rebuild_firmware
 custom_settings
-#
-# Show server end information
+
 echo -e "${SUCCESS} OpenWrt Image Builder completed successfully."
-echo -e "${INFO} Server disk usage after build: \n$(df -hT ${make_path}) \n"
+echo -e "${INFO} Server disk usage after build:\n$(df -hT "${make_path}")\n"
