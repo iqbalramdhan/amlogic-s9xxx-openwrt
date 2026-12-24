@@ -364,6 +364,10 @@ rebuild_firmware() {
         r8152-firmware btrfs-progs comgt-ncm nano-full \
         bash dnsmasq-full curl ca-bundle ip-full ruby ruby-yaml kmod-tun \
         kmod-inet-diag unzip kmod-nft-tproxy zoneinfo-asia \
+        kmod-mii kmod-usb-net kmod-usb-wdm kmod-usb-net-qmi-wwan uqmi luci-proto-qmi \
+        kmod-usb-net-cdc-ether kmod-usb-serial-option kmod-usb-serial kmod-usb-serial-wwan qmi-utils \
+        kmod-usb-serial-qualcomm kmod-usb-acm kmod-usb-net-cdc-ncm kmod-usb-net-cdc-mbim umbim \
+        modemmanager luci-proto-modemmanager usbutils \
         \
         ${config_list} \
         "
