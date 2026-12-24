@@ -351,23 +351,21 @@ rebuild_firmware() {
     # NOTE: "-dnsmasq" excludes the default dnsmasq package so it can be replaced by dnsmasq-full below.
     my_packages="\
         -dnsmasq cgi-io libiwinfo libiwinfo-data libiwinfo-lua liblua liblucihttp liblucihttp-lua \
-        libubus-lua lua luci luci-app-firewall luci-app-opkg luci-base luci-lib-base \
+        libubus-lua lua luci luci-app-firewall luci-base luci-lib-base \
         luci-lib-ip luci-lib-jsonc luci-lib-nixio luci-mod-admin-full luci-mod-network \
-        luci-mod-status luci-mod-system luci-proto-ppp luci-ssl \
+        luci-mod-status luci-mod-system luci-ssl \
         px5g-mbedtls rpcd rpcd-mod-file rpcd-mod-iwinfo rpcd-mod-luci \
         rpcd-mod-rrdns uhttpd uhttpd-mod-ubus luci-compat \
-        usb-modeswitch kmod-usb-net-rtl8152 \
-        luci-app-amlogic openssh-sftp-server usbutils kmod-usb2 kmod-brcmfmac \
-        kmod-brcmutil perlbase-essential perlbase-utf8 \
-        perlbase-file perlbase-time perlbase-xsloader coreutils-stat \
-        kmod-usb-acm kmod-usb-net-cdc-ncm comgt \
-        r8152-firmware btrfs-progs comgt-ncm nano-full \
-        bash dnsmasq-full curl ca-bundle ip-full ruby ruby-yaml kmod-tun \
-        kmod-inet-diag unzip kmod-nft-tproxy zoneinfo-asia \
-        kmod-mii kmod-usb-net kmod-usb-wdm kmod-usb-net-qmi-wwan uqmi luci-proto-qmi \
-        kmod-usb-net-cdc-ether kmod-usb-serial-option kmod-usb-serial kmod-usb-serial-wwan qmi-utils \
-        kmod-usb-serial-qualcomm kmod-usb-acm kmod-usb-net-cdc-ncm kmod-usb-net-cdc-mbim umbim \
-        modemmanager luci-proto-modemmanager usbutils \
+        -usb-modeswitch kmod-usb-net-rtl8152 r8152-firmware \
+        luci-app-amlogic btrfs-progs coreutils-stat \
+        perlbase-essential perlbase-utf8 perlbase-file perlbase-time perlbase-xsloader \
+        openssh-sftp-server usbutils kmod-usb2 nano-full \
+        bash dnsmasq-full curl ca-bundle ip-full unzip zoneinfo-asia \
+        kmod-tun kmod-inet-diag kmod-nft-tproxy \
+        kmod-mii kmod-usb-net kmod-usb-wdm kmod-usb-net-cdc-ether \
+        kmod-usb-net-cdc-mbim kmod-usb-net-qmi-wwan \
+        kmod-usb-serial kmod-usb-serial-wwan kmod-usb-serial-option \
+        qmi-utils mbim-utils modemmanager modemmanager-rpcd luci-proto-modemmanager \
         \
         ${config_list} \
         "
