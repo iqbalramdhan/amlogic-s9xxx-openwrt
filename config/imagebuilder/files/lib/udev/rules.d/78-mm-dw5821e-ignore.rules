@@ -1,0 +1,8 @@
+ACTION!="add|change|move|bind", GOTO="mm_dw5821e_ignore_end"
+SUBSYSTEMS=="usb", ATTRS{idVendor}=="413c", GOTO="mm_dw5821e_check"
+GOTO="mm_dw5821e_ignore_end"
+
+LABEL="mm_dw5821e_check"
+ATTRS{idVendor}=="413c", ATTRS{idProduct}=="81d7", ENV{.MM_USBIFNUM}=="03", SUBSYSTEM=="tty", ENV{ID_MM_PORT_IGNORE}="1"
+
+LABEL="mm_dw5821e_ignore_end"
